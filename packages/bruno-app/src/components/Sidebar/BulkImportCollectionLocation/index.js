@@ -4,6 +4,7 @@ import { useFormik } from 'formik';
 import * as Yup from 'yup';
 import { DEFAULT_AUTH_PLACEMENT, DEFAULT_REQUEST_NAME_SOURCE } from '@usebruno/common';
 import path from 'utils/common/path';
+import { getWorkspaceCollections } from 'utils/collections';
 import { browseDirectory, importCollection } from 'providers/ReduxStore/slices/collections/actions';
 import Portal from 'components/Portal';
 import Modal from 'components/Modal';
@@ -174,6 +175,8 @@ export const BulkImportCollectionLocation = ({
   const [renamedCollectionNames, setRenamedCollectionNames] = useState({});
   const [renamedEnvironmentNames, setRenamedEnvironmentNames] = useState({});
   const [importIssues, setImportIssues] = useState({});
+  const [importTargetMode, setImportTargetMode] = useState('new'); // 'new' | 'existing'
+  const isExistingMode = importTargetMode === 'existing';
 
   // Extract data based on import type
   const importType = importData?.type;
@@ -216,6 +219,22 @@ export const BulkImportCollectionLocation = ({
 
   const globalEnvironments = useSelector((state) => state?.globalEnvironments?.globalEnvironments);
   const existingCollections = useSelector((state) => state?.collections?.collections || []);
+  const workspaceCollections = useMemo(
+    () => getWorkspaceCollections({ collections: existingCollections, workspaces, activeWorkspace }).filter((c) => c && c.pathname),
+    [existingCollections, workspaces, activeWorkspace]
+  );
+  const [targetCollectionUid, setTargetCollectionUid] = useState(() => workspaceCollections[0]?.uid || '');
+
+  useEffect(() => {
+    if (!targetCollectionUid && workspaceCollections.length > 0) {
+      setTargetCollectionUid(workspaceCollections[0].uid);
+    }
+  }, [targetCollectionUid, workspaceCollections]);
+
+  const selectedTargetCollection = useMemo(
+    () => workspaceCollections.find((c) => c.uid === targetCollectionUid) || null,
+    [workspaceCollections, targetCollectionUid]
+  );
 
   // Initialize selected items based on import type
   const [selectedCollections, setSelectedCollections] = useState(importedCollection.map((col) => col.uid));
@@ -316,12 +335,20 @@ export const BulkImportCollectionLocation = ({
       collectionLocation: defaultLocation
     },
     validationSchema: Yup.object({
-      collectionLocation: Yup.string()
-        .min(1, 'must be at least 1 character')
-        .max(500, 'must be 500 characters or less')
-        .required('Location is required')
+      collectionLocation: isExistingMode
+        ? Yup.string()
+        : Yup.string()
+            .min(1, 'must be at least 1 character')
+            .max(500, 'must be 500 characters or less')
+            .required('Location is required')
     }),
     onSubmit: async (values) => {
+      if (isExistingMode && !selectedTargetCollection) {
+        toast.error('Please select a target collection');
+        return;
+      }
+
+      const effectiveFormat = isExistingMode ? (selectedTargetCollection.format || DEFAULT_COLLECTION_FORMAT) : collectionFormat;
       let filteredCollections = [];
       const selectedItems = importedCollection.filter((col) => selectedCollections.includes(col.uid));
       const rawOpenAPISpecs = {};
@@ -337,7 +364,7 @@ export const BulkImportCollectionLocation = ({
               // and UI rendering all use the same key
               collection.uid = item.uid;
               filteredCollections.push(collection);
-              if (enableCheckForSpecUpdates && canSyncSpec(item._fileData)) {
+              if (!isExistingMode && enableCheckForSpecUpdates && canSyncSpec(item._fileData)) {
                 rawOpenAPISpecs[item.uid] = item._fileData.rawContent;
               }
               if (issues && issues.length > 0) {
@@ -396,7 +423,9 @@ export const BulkImportCollectionLocation = ({
       );
 
       // Handle duplicate collection names by renaming new ones to a unique "{originalName} N" suffix
-      const existingCollectionNames = new Set(existingCollections.map((col) => normalizeName(col.name)));
+      const existingCollectionNames = isExistingMode
+        ? new Set()
+        : new Set(existingCollections.map((col) => normalizeName(col.name)));
       const usedNames = new Set();
       const renamedNames = {};
 
@@ -417,7 +446,7 @@ export const BulkImportCollectionLocation = ({
           renamedNames[collection.uid] = finalName;
         }
 
-        if (Object.hasOwn(rawOpenAPISpecs, collection.uid)) {
+        if (!isExistingMode && Object.hasOwn(rawOpenAPISpecs, collection.uid)) {
           const fileData = selectedItems.find((item) => item.uid === collection.uid)._fileData;
           collection.brunoConfig = buildOpenApiSyncBrunoConfig(collection, { sourceUrl: fileData.filePath, groupBy: groupingType, authPlacement, requestNameSource });
         }
@@ -506,8 +535,19 @@ export const BulkImportCollectionLocation = ({
 
       setImportStarted(true);
 
+      const importOptions = {
+        format: effectiveFormat,
+        ...(isExistingMode
+          ? {
+              targetCollectionPath: selectedTargetCollection.pathname,
+              targetCollectionUid: selectedTargetCollection.uid
+            }
+          : { rawOpenAPISpecs })
+      };
+      const importDest = isExistingMode ? selectedTargetCollection.pathname : values.collectionLocation;
+
       if (filteredCollections.length > 1 || isBulkImport || isMultipleImport) {
-        dispatch(importCollection(filteredCollections, values.collectionLocation, { format: collectionFormat, rawOpenAPISpecs }))
+        dispatch(importCollection(filteredCollections, importDest, importOptions))
           .catch((err) => {
             console.error('Failed to import collections', err);
             filteredCollections.forEach((collection) => {
@@ -516,7 +556,7 @@ export const BulkImportCollectionLocation = ({
             });
           });
       } else {
-        handleSubmit(filteredCollections[0], values.collectionLocation, { format: collectionFormat });
+        handleSubmit(filteredCollections[0], importDest, importOptions);
       }
     }
   });
@@ -628,7 +668,7 @@ export const BulkImportCollectionLocation = ({
           disableEscapeKey={false}
           hideCancel={importStarted}
           footerLeft={
-            !importStarted ? (
+            !importStarted && !isExistingMode ? (
               <ImportOptionsMenu showFileFormat={showFileFormat} onToggleFileFormat={() => setShowFileFormat(!showFileFormat)} />
             ) : null
           }
@@ -639,10 +679,11 @@ export const BulkImportCollectionLocation = ({
                 <>
                   <div className="mb-6">
                     <div className="flex items-center justify-between relative mb-5 w-full">
-                      <div className="font-semibold">Location</div>
+                      <div className="font-semibold">{isExistingMode ? 'Target Collection' : 'Location'}</div>
                       <div className="text-sm border border-slate-600 rounded px-3 py-1.5 ml-4 flex-1">
-                        {formik.values.collectionLocation
-                          || 'No location selected'}
+                        {isExistingMode
+                          ? (selectedTargetCollection?.name || 'No collection selected')
+                          : (formik.values.collectionLocation || 'No location selected')}
                       </div>
                     </div>
 
@@ -871,38 +912,90 @@ export const BulkImportCollectionLocation = ({
                     </>
                   )}
 
-                  <div className="flex items-start flex-col relative">
-                    <div className="font-semibold mb-2">Location</div>
-                    <input
-                      id="collection-location"
-                      data-testid="bulk-import-collection-location-input"
-                      type="text"
-                      placeholder="Select a location to save the collection"
-                      name="collectionLocation"
-                      className="block textbox w-full cursor-pointer"
-                      autoComplete="off"
-                      autoCorrect="off"
-                      autoCapitalize="off"
-                      spellCheck="false"
-                      value={formik.values.collectionLocation || ''}
-                      onClick={browse}
-                      onChange={(e) => {
-                        formik.setFieldValue('collectionLocation', e.target.value);
-                      }}
-                    />
-                    {formik.touched.collectionLocation && formik.errors.collectionLocation ? (
-                      <div className="text-red-500 mt-1">
-                        {formik.errors.collectionLocation}
-                      </div>
-                    ) : null}
-                    <div className="mt-1">
-                      <span className="text-link cursor-pointer hover:underline" onClick={browse}>
-                        Browse
-                      </span>
+                  <div className="mb-4">
+                    <div className="font-semibold mb-2">Import Target</div>
+                    <div className="flex flex-col gap-2">
+                      <label className="flex items-center cursor-pointer">
+                        <input
+                          type="radio"
+                          name="bulkImportTargetMode"
+                          value="new"
+                          checked={!isExistingMode}
+                          onChange={() => setImportTargetMode('new')}
+                          className="mr-2"
+                        />
+                        <span>Create new collection</span>
+                      </label>
+                      <label className={`flex items-center ${workspaceCollections.length === 0 ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}>
+                        <input
+                          type="radio"
+                          name="bulkImportTargetMode"
+                          value="existing"
+                          checked={isExistingMode}
+                          disabled={workspaceCollections.length === 0}
+                          onChange={() => setImportTargetMode('existing')}
+                          className="mr-2"
+                          data-testid="bulk-import-target-existing-radio"
+                        />
+                        <span>Import into existing collection (as subfolder)</span>
+                      </label>
                     </div>
                   </div>
 
-                  {showFileFormat && (
+                  {isExistingMode ? (
+                    <div className="flex items-start flex-col relative">
+                      <div className="font-semibold mb-2">Target Collection</div>
+                      <select
+                        id="bulk-target-collection-select"
+                        data-testid="bulk-import-target-collection-select"
+                        className="block textbox w-full"
+                        value={targetCollectionUid}
+                        onChange={(e) => setTargetCollectionUid(e.target.value)}
+                      >
+                        {workspaceCollections.map((col) => (
+                          <option key={col.uid} value={col.uid}>
+                            {col.name} ({col.format || 'bru'})
+                          </option>
+                        ))}
+                      </select>
+                      <div className="text-xs text-muted mt-1.5">
+                        Each selected item will be imported as a subfolder using the target collection&apos;s format. Environments will be merged automatically (renamed if duplicate).
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex items-start flex-col relative">
+                      <div className="font-semibold mb-2">Location</div>
+                      <input
+                        id="collection-location"
+                        data-testid="bulk-import-collection-location-input"
+                        type="text"
+                        placeholder="Select a location to save the collection"
+                        name="collectionLocation"
+                        className="block textbox w-full cursor-pointer"
+                        autoComplete="off"
+                        autoCorrect="off"
+                        autoCapitalize="off"
+                        spellCheck="false"
+                        value={formik.values.collectionLocation || ''}
+                        onClick={browse}
+                        onChange={(e) => {
+                          formik.setFieldValue('collectionLocation', e.target.value);
+                        }}
+                      />
+                      {formik.touched.collectionLocation && formik.errors.collectionLocation ? (
+                        <div className="text-red-500 mt-1">
+                          {formik.errors.collectionLocation}
+                        </div>
+                      ) : null}
+                      <div className="mt-1">
+                        <span className="text-link cursor-pointer hover:underline" onClick={browse}>
+                          Browse
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  {showFileFormat && !isExistingMode && (
                     <div className="mt-4">
                       <label htmlFor="format" className="flex items-center font-semibold">
                         File Format
@@ -937,23 +1030,25 @@ export const BulkImportCollectionLocation = ({
                         onChange={changeOpenApiSetting('groupingType')}
                         disabled={!hasSelectedOpenApiSpec}
                       />
-                      <div>
-                        <CheckForSpecUpdatesOption
-                          checked={enableCheckForSpecUpdates}
-                          onChange={setEnableCheckForSpecUpdates}
-                          disabled={!hasSyncableSpec}
-                          showSwagger2Note={showSwagger2SyncReason}
-                          testId="bulk-import-check-for-spec-updates"
-                          descriptionTestId="bulk-import-check-for-spec-updates-description"
-                        />
-                        <div role="status">
-                          {enableCheckForSpecUpdates && hasSelectedSwagger2Spec && (
-                            <p className="swagger2-sync-note mt-2" data-testid="bulk-import-swagger2-sync-note">
-                              Swagger 2.0 specs are not supported in OpenAPI sync.
-                            </p>
-                          )}
+                      {!isExistingMode && (
+                        <div>
+                          <CheckForSpecUpdatesOption
+                            checked={enableCheckForSpecUpdates}
+                            onChange={setEnableCheckForSpecUpdates}
+                            disabled={!hasSyncableSpec}
+                            showSwagger2Note={showSwagger2SyncReason}
+                            testId="bulk-import-check-for-spec-updates"
+                            descriptionTestId="bulk-import-check-for-spec-updates-description"
+                          />
+                          <div role="status">
+                            {enableCheckForSpecUpdates && hasSelectedSwagger2Spec && (
+                              <p className="swagger2-sync-note mt-2" data-testid="bulk-import-swagger2-sync-note">
+                                Swagger 2.0 specs are not supported in OpenAPI sync.
+                              </p>
+                            )}
+                          </div>
                         </div>
-                      </div>
+                      )}
                       <RequestNameSourceOption
                         value={requestNameSource}
                         onChange={changeOpenApiSetting('requestNameSource')}

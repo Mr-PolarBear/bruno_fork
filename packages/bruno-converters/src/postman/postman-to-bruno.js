@@ -733,6 +733,9 @@ const importPostmanV2CollectionItem = (brunoParent, item, { preserveScripts = fa
             if (!language) {
               language = searchLanguageByHeader(i.request.header);
             }
+            if (!language && looksLikeJsonBody(i.request.body.raw)) {
+              language = 'json';
+            }
             if (language === 'json') {
               brunoRequestItem.request.body.mode = 'json';
               brunoRequestItem.request.body.json = i.request.body.raw;
@@ -940,6 +943,9 @@ const importPostmanV2CollectionItem = (brunoParent, item, { preserveScripts = fa
                 if (!language) {
                   language = searchLanguageByHeader(originalRequest.header || []);
                 }
+                if (!language && looksLikeJsonBody(originalRequest.body.raw)) {
+                  language = 'json';
+                }
                 if (language === 'json') {
                   example.request.body.mode = 'json';
                   example.request.body.json = originalRequest.body.raw;
@@ -987,6 +993,31 @@ const importPostmanV2CollectionItem = (brunoParent, item, { preserveScripts = fa
       }
     }
   });
+};
+
+const looksLikeJsonBody = (raw) => {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  const first = trimmed[0];
+  const last = trimmed[trimmed.length - 1];
+  if (!((first === '{' && last === '}') || (first === '[' && last === ']'))) {
+    return false;
+  }
+  try {
+    const parsed = JSON.parse(trimmed);
+    return parsed !== null && typeof parsed === 'object';
+  } catch {
+    try {
+      const sanitized = trimmed.replace(/"(?:\\.|[^"\\])*"|\{\{[^{}]+\}\}/g, (match) =>
+        match.startsWith('"') ? match : '0'
+      );
+      const parsed = JSON.parse(sanitized);
+      return parsed !== null && typeof parsed === 'object';
+    } catch {
+      return false;
+    }
+  }
 };
 
 const searchLanguageByHeader = (headers) => {

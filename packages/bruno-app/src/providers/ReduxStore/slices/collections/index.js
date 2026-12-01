@@ -1185,6 +1185,55 @@ export const collectionsSlice = createSlice({
         collection.collapsed = true;
       }
     },
+    collapseAllCollections: (state, action) => {
+      const collectionUids = action.payload?.collectionUids || [];
+      collectionUids.forEach((uid) => {
+        const collection = findCollectionByUid(state.collections, uid);
+        if (collection) {
+          collapseAllItemsInCollection(collection);
+        }
+      });
+    },
+    expandCollectionsToFolders: (state, action) => {
+      const collectionUids = action.payload?.collectionUids || [];
+      const collapseNestedItems = (items = []) => {
+        items.forEach((item) => {
+          item.collapsed = true;
+          if (item.items && item.items.length) {
+            collapseNestedItems(item.items);
+          }
+        });
+      };
+      collectionUids.forEach((uid) => {
+        const collection = findCollectionByUid(state.collections, uid);
+        if (collection) {
+          collection.collapsed = false;
+          collapseNestedItems(collection.items);
+        }
+      });
+    },
+    expandCollectionsToRequests: (state, action) => {
+      const collectionUids = action.payload?.collectionUids || [];
+      const expandFoldersOnly = (items = []) => {
+        items.forEach((item) => {
+          if (item.type === 'folder') {
+            item.collapsed = false;
+            if (item.items && item.items.length) {
+              expandFoldersOnly(item.items);
+            }
+          } else {
+            item.collapsed = true;
+          }
+        });
+      };
+      collectionUids.forEach((uid) => {
+        const collection = findCollectionByUid(state.collections, uid);
+        if (collection) {
+          collection.collapsed = false;
+          expandFoldersOnly(collection.items);
+        }
+      });
+    },
     expandItem: (state, action) => {
       const collection = findCollectionByUid(state.collections, action.payload.collectionUid);
 
@@ -3177,15 +3226,44 @@ export const collectionsSlice = createSlice({
       }
 
       if (isFolderRoot) {
-        const folderPath = path.dirname(file.meta.pathname);
-        const folderItem = findItemInCollectionByPathname(collection, folderPath);
-        if (folderItem) {
-          if (file?.data?.meta?.name) {
-            folderItem.name = file?.data?.meta?.name;
+        if (collection) {
+          const folderPath = path.dirname(file.meta.pathname);
+          let folderItem = findItemInCollectionByPathname(collection, folderPath);
+          if (!folderItem) {
+            const subDirectories = getSubdirectoriesFromRoot(collection.pathname, folderPath);
+            let currentPath = collection.pathname;
+            let currentSubItems = collection.items;
+            subDirectories.forEach((directoryName) => {
+              currentPath = path.join(currentPath, directoryName);
+              let childItem = currentSubItems.find(
+                (f) => f.type === 'folder' && (f.filename === directoryName || f.pathname === currentPath)
+              );
+              if (!childItem) {
+                childItem = {
+                  uid: uuid(),
+                  pathname: currentPath,
+                  name: directoryName,
+                  filename: directoryName,
+                  collapsed: true,
+                  type: 'folder',
+                  items: []
+                };
+                currentSubItems.push(childItem);
+              } else if (!childItem.filename) {
+                childItem.filename = directoryName;
+              }
+              folderItem = childItem;
+              currentSubItems = childItem.items;
+            });
           }
-          folderItem.root = mergeRootWithPreservedUids(folderItem.root, file.data);
-          if (file?.data?.meta?.seq) {
-            folderItem.seq = file.data?.meta?.seq;
+          if (folderItem) {
+            if (file?.data?.meta?.name) {
+              folderItem.name = file?.data?.meta?.name;
+            }
+            folderItem.root = mergeRootWithPreservedUids(folderItem.root, file.data);
+            if (file?.data?.meta?.seq) {
+              folderItem.seq = file.data?.meta?.seq;
+            }
           }
         }
         return;
@@ -3201,22 +3279,30 @@ export const collectionsSlice = createSlice({
         let currentPath = collection.pathname;
         let currentSubItems = collection.items;
         for (const directoryName of subDirectories) {
-          let childItem = currentSubItems.find((f) => f.type === 'folder' && f.filename === directoryName);
           currentPath = path.join(currentPath, directoryName);
+          let childItem = currentSubItems.find(
+            (f) => f.type === 'folder' && (f.filename === directoryName || f.pathname === currentPath)
+          );
           if (!childItem) {
             childItem = {
               uid: uuid(),
               pathname: currentPath,
               name: directoryName,
+              filename: directoryName,
               collapsed: true,
               type: 'folder',
               isTransient: isTransientFile,
               items: []
             };
             currentSubItems.push(childItem);
-          } else if (isTransientFile && !childItem.isTransient) {
-            // Update existing folder to be transient if the file is transient
-            childItem.isTransient = true;
+          } else {
+            if (!childItem.filename) {
+              childItem.filename = directoryName;
+            }
+            if (isTransientFile && !childItem.isTransient) {
+              // Update existing folder to be transient if the file is transient
+              childItem.isTransient = true;
+            }
           }
           currentSubItems = childItem.items;
         }
@@ -3284,8 +3370,10 @@ export const collectionsSlice = createSlice({
         let currentSubItems = collection.items;
         subDirectories.forEach((directoryName, idx) => {
           const isLeaf = idx === subDirectories.length - 1;
-          let childItem = currentSubItems.find((f) => f.type === 'folder' && f.filename === directoryName);
           currentPath = path.join(currentPath, directoryName);
+          let childItem = currentSubItems.find(
+            (f) => f.type === 'folder' && (f.filename === directoryName || f.pathname === currentPath)
+          );
 
           // On a rename (e.g. a case-only rename on a case-insensitive filesystem),
           // the addDir event can arrive with a new-cased path while the existing
@@ -3302,10 +3390,10 @@ export const collectionsSlice = createSlice({
 
           if (!childItem) {
             childItem = {
-              uid: dir?.meta?.uid || uuid(),
+              uid: (isLeaf && dir?.meta?.uid) || uuid(),
               pathname: currentPath,
-              name: dir?.meta?.name || directoryName,
-              seq: dir?.meta?.seq,
+              name: (isLeaf && dir?.meta?.name) || directoryName,
+              seq: isLeaf ? dir?.meta?.seq : undefined,
               filename: directoryName,
               collapsed: true,
               type: 'folder',
@@ -3313,9 +3401,22 @@ export const collectionsSlice = createSlice({
               items: []
             };
             currentSubItems.push(childItem);
-          } else if (isTransientDir && !childItem.isTransient) {
-            // Update existing folder to be transient if the directory is transient
-            childItem.isTransient = true;
+          } else {
+            if (!childItem.filename) {
+              childItem.filename = directoryName;
+            }
+            if (isLeaf) {
+              if (dir?.meta?.name) {
+                childItem.name = dir.meta.name;
+              }
+              if (dir?.meta?.seq !== undefined) {
+                childItem.seq = dir.meta.seq;
+              }
+            }
+            if (isTransientDir && !childItem.isTransient) {
+              // Update existing folder to be transient if the directory is transient
+              childItem.isTransient = true;
+            }
           }
           currentSubItems = childItem.items;
         });
@@ -4461,6 +4562,9 @@ export const {
   toggleCollection,
   expandCollection,
   collapseCollection,
+  collapseAllCollections,
+  expandCollectionsToFolders,
+  expandCollectionsToRequests,
   expandItem,
   collapseItem,
   toggleCollectionItem,

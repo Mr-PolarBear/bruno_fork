@@ -76,16 +76,21 @@ const RemoveCollections = ({ onClose, collectionUid, collectionUids }) => {
       <StyledWrapper>
         <Modal
           size="sm"
-          title={`Remove ${pluralizeWord('Collection', collections.length)}`}
-          confirmText={isMultiple ? 'Remove All' : 'Remove'}
-          confirmButtonColor="danger"
+          title={isMultiple ? 'Close Collections' : 'Close Collection'}
+          confirmText={isMultiple ? 'Close All' : 'Close'}
           handleConfirm={onConfirm}
           handleCancel={onClose}
         >
           <p className="mb-4">
-            {isMultiple
-              ? `Are you sure you want to close all ${collections.length} collections from this workspace?`
-              : 'Are you sure you want to close the following collection in Bruno?'}
+            {isMultiple ? (
+              <>
+                <span>Are you sure you want to close all selected collections from this workspace?</span>
+                {' '}
+                <span>({collections.length})</span>
+              </>
+            ) : (
+              'Are you sure you want to close the following collection from this workspace?'
+            )}
           </p>
 
           <div className="collections-list-container">
@@ -97,7 +102,9 @@ const RemoveCollections = ({ onClose, collectionUid, collectionUids }) => {
             ))}
           </div>
           <p className="mt-4 text-muted text-sm">
-            {isMultiple ? 'They' : 'It'} will still be available in the filesystem at the above location and can be re-opened later.
+            {isMultiple
+              ? 'These collections will NOT be deleted from disk. They remain in the filesystem at the above locations and can be re-opened later.'
+              : 'This collection will NOT be deleted from disk. It remains in the filesystem at the above location and can be re-opened later.'}
           </p>
         </Modal>
       </StyledWrapper>

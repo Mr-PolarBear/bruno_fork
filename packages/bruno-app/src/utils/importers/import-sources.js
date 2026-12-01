@@ -7,6 +7,7 @@ import { isInsomniaCollection } from './insomnia-collection';
 import { isOpenCollection } from './opencollection';
 import { isOpenApiSpec, isSwagger2Spec } from './openapi-collection';
 import { isPostmanCollection } from './postman-collection';
+import { isPostmanDump, postmanDumpToV21Collections, postmanDumpToV21Environments } from './postman-dump';
 import { isWSDLCollection } from './wsdl-collection';
 
 const UNSUPPORTED_FORMAT = 'Unsupported collection format';
@@ -38,6 +39,25 @@ const parseImportFile = (text, file, filePath) => {
   if (!data) {
     throw new Error('Failed to parse file content');
   }
+  if (isPostmanDump(data)) {
+    const converted = postmanDumpToV21Collections(data);
+    if (!converted.length) {
+      throw new Error(UNSUPPORTED_FORMAT);
+    }
+    const dumpEnvs = postmanDumpToV21Environments(data);
+    if (dumpEnvs.length) {
+      converted.forEach((col) => {
+        col.__dumpEnvironments = dumpEnvs;
+      });
+    }
+    if (converted.length === 1) {
+      return { rawData: converted[0], type: 'postman' };
+    }
+    return {
+      filesData: converted.map((col) => ({ file, data: col, type: 'postman' })),
+      type: 'multiple'
+    };
+  }
   const type = detectImportFormat(data);
   if (!type) {
     throw new Error(UNSUPPORTED_FORMAT);
@@ -52,9 +72,18 @@ const readFileForBulkImport = async (file) => {
   try {
     const text = await file.text();
     const data = parseFileText(text, file);
+    if (isPostmanDump(data)) {
+      const dumpEnvs = postmanDumpToV21Environments(data);
+      const converted = postmanDumpToV21Collections(data);
+      if (!converted.length) return null;
+      return converted.map((col) => {
+        if (dumpEnvs.length) col.__dumpEnvironments = dumpEnvs;
+        return { file, data: col, type: 'postman' };
+      });
+    }
     const type = detectImportFormat(data);
     return type
-      ? { file, data, type, filePath: window.ipcRenderer.getFilePath(file), rawContent: type === 'openapi' && !isSwagger2Spec(data) ? text : undefined }
+      ? [{ file, data, type, filePath: window.ipcRenderer.getFilePath(file), rawContent: type === 'openapi' && !isSwagger2Spec(data) ? text : undefined }]
       : null;
   } catch (error) {
     console.warn(`Failed to process file ${file.name}:`, error);
@@ -64,7 +93,7 @@ const readFileForBulkImport = async (file) => {
 
 const readSeveralFiles = async (files) => {
   const results = await Promise.all(files.map(readFileForBulkImport));
-  const filesData = results.filter(Boolean);
+  const filesData = results.filter(Boolean).flat();
   if (filesData.length === 0) {
     throw new Error('No valid collections found in the selected files');
   }

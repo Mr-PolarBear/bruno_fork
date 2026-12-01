@@ -15,6 +15,7 @@ import EnvironmentVariables from './EnvironmentVariables';
 import InheritsFrom from 'components/Environments/Common/InheritsFrom';
 import EnvironmentInheritanceWarning from 'components/Environments/Common/EnvironmentInheritanceWarning';
 import ColorPicker from 'components/ColorPicker';
+import EnvironmentUsageHelp from 'components/Environments/Common/EnvironmentUsageHelp';
 import ActionIcon from 'ui/ActionIcon';
 import ResponsiveTabs from 'ui/ResponsiveTabs';
 import useEnvironmentTabs from 'hooks/useEnvironmentTabs';
@@ -247,6 +248,7 @@ const EnvironmentDetails = ({ environment, setIsModified, collection, searchQuer
             <div className="flex items-center gap-2">
               <h2 className="title" data-testid="env-details-title">{environment.name}</h2>
               <ColorPicker color={environment.color} onChange={handleColorChange} />
+              <EnvironmentUsageHelp placement="bottom" dataTestId="global-env-usage-help" />
             </div>
           )}
         </div>

@@ -88,14 +88,51 @@ const buildHeaders = (r) => {
 };
 
 /**
- * 从请求头里找 Content-Type，推断 raw body 的语言（影响 Bruno 落 json/xml/text 模式）。
+ * 安全判断 raw body 内容是否为 JSON 对象或数组（兼容 {{var}} 占位符）。
  */
-const detectRawLanguage = (headerList) => {
+const looksLikeJsonBody = (raw) => {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  const first = trimmed[0];
+  const last = trimmed[trimmed.length - 1];
+  if (!((first === '{' && last === '}') || (first === '[' && last === ']'))) {
+    return false;
+  }
+  try {
+    const parsed = JSON.parse(trimmed);
+    return parsed !== null && typeof parsed === 'object';
+  } catch {
+    // 兼容未加引号的 Postman 模板变量，如 {"id": {{userId}}}
+    try {
+      const sanitized = trimmed.replace(/"(?:\\.|[^"\\])*"|\{\{[^{}]+\}\}/g, (match) =>
+        match.startsWith('"') ? match : '0'
+      );
+      const parsed = JSON.parse(sanitized);
+      return parsed !== null && typeof parsed === 'object';
+    } catch {
+      return false;
+    }
+  }
+};
+
+/**
+ * 推断 raw body 的语言（影响 Bruno 落 json/xml/text 模式）：
+ * 1. 优先读取 Postman v1 的 dataOptions.raw.language
+ * 2. 其次根据 Content-Type 请求头推断
+ * 3. 若仍未命中，对非空内容做安全 JSON 嗅探
+ */
+const detectRawLanguage = (r, headerList, rawText) => {
+  const explicit = String(r?.dataOptions?.raw?.language || '').trim().toLowerCase();
+  if (explicit === 'json' || explicit === 'xml' || explicit === 'html' || explicit === 'text' || explicit === 'javascript') {
+    return explicit;
+  }
   const ct = headerList.find((h) => String(h.key).toLowerCase() === 'content-type' && !h.disabled);
   const v = (ct && ct.value) || '';
   if (/json/i.test(v)) return 'json';
   if (/xml/i.test(v)) return 'xml';
   if (/html/i.test(v)) return 'html';
+  if (looksLikeJsonBody(rawText)) return 'json';
   return 'text';
 };
 
@@ -104,12 +141,14 @@ const detectRawLanguage = (headerList) => {
  */
 const buildBody = (r, headerList) => {
   switch (r.dataMode) {
-    case 'raw':
+    case 'raw': {
+      const rawText = r.rawModeData != null ? r.rawModeData : typeof r.data === 'string' ? r.data : '';
       return {
         mode: 'raw',
-        raw: r.rawModeData != null ? r.rawModeData : typeof r.data === 'string' ? r.data : '',
-        options: { raw: { language: detectRawLanguage(headerList) } }
+        raw: rawText,
+        options: { raw: { language: detectRawLanguage(r, headerList, rawText) } }
       };
+    }
     case 'urlencoded':
       return { mode: 'urlencoded', urlencoded: mapKvList(r.data) };
     case 'params':

@@ -1,6 +1,7 @@
 import React, { useMemo, useState, useRef, forwardRef } from 'react';
 import find from 'lodash/find';
 import Dropdown from 'components/Dropdown';
+import EnvironmentUsageHelp from 'components/Environments/Common/EnvironmentUsageHelp';
 import { IconWorld, IconDatabase, IconCaretDown } from '@tabler/icons';
 import { useSelector, useDispatch } from 'react-redux';
 import { addTab } from 'providers/ReduxStore/slices/tabs';
@@ -282,7 +283,8 @@ const EnvironmentSelector = ({ collection, isWorkspace = false }) => {
 
   return (
     <StyledWrapper width={dropdownWidth}>
-      <div className="environment-selector flex align-center cursor-pointer">
+      <div className="environment-selector flex items-center gap-1.5 cursor-pointer">
+        <EnvironmentUsageHelp placement="bottom" dataTestId="env-selector-usage-help" />
         <Dropdown
           onCreate={(ref) => (dropdownTippyRef.current = ref)}
           onHidden={() => setSearchText('')}

@@ -1,11 +1,14 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import get from 'lodash/get';
 import { useDispatch, useSelector, useStore } from 'react-redux';
 import {
   IconArrowsSort,
+  IconChevronsDown,
+  IconChevronsUp,
   IconDotsVertical,
   IconDownload,
+  IconFileText,
   IconFolder,
   IconPlus,
   IconSearch,
@@ -17,8 +20,8 @@ import {
   IconTerminal2
 } from '@tabler/icons';
 
-import { importCollection, importCollectionFromZip, newHttpRequest, saveAllWorkspaceDrafts } from 'providers/ReduxStore/slices/collections/actions';
-import { sortCollections } from 'providers/ReduxStore/slices/collections/index';
+import { importCollection, importCollectionFromZip, mountCollection, newHttpRequest, saveAllWorkspaceDrafts } from 'providers/ReduxStore/slices/collections/actions';
+import { collapseAllCollections, expandCollectionsToFolders, expandCollectionsToRequests, sortCollections } from 'providers/ReduxStore/slices/collections/index';
 import { savePreferences, setIsCreatingCollection, setIsImportingCollection, setIsOpeningCollection, toggleSidebarSearch } from 'providers/ReduxStore/slices/app';
 import { flattenItems, isItemTransientRequest, getWorkspaceCollections, hasWorkspaceDrafts } from 'utils/collections';
 import { selectCollections, selectCollectionSortOrder, selectActiveWorkspace } from 'src/selectors/collections';
@@ -71,6 +74,7 @@ const CollectionsSection = () => {
   const [importCollectionLocationModalOpen, setImportCollectionLocationModalOpen] = useState(false);
   const [showCloneGitModal, setShowCloneGitModal] = useState(false);
   const [gitRepositoryUrl, setGitRepositoryUrl] = useState(null);
+  const isExpandingAllRef = useRef(false);
   const { postmanPackagePrompt, clearPostmanPackagePrompt, handleImportResolved } = usePostmanPackagePrompt();
 
   const closeImportCollectionModal = () => dispatch(setIsImportingCollection(false));
@@ -147,6 +151,47 @@ const CollectionsSection = () => {
 
   const handleToggleSearch = () => {
     dispatch(toggleSidebarSearch());
+  };
+
+  const handleCollapseAllCollections = () => {
+    const workspaceCollections = getActiveWorkspaceCollections();
+    if (!workspaceCollections.length) return;
+    dispatch(collapseAllCollections({ collectionUids: workspaceCollections.map((c) => c.uid) }));
+  };
+
+  const handleExpandAllCollections = async (mode) => {
+    if (isExpandingAllRef.current) return;
+    const workspaceCollections = getActiveWorkspaceCollections();
+    if (!workspaceCollections.length) return;
+
+    isExpandingAllRef.current = true;
+    try {
+      const collectionsToMount = workspaceCollections.filter(
+        (c) => c.mountStatus !== 'mounted' && c.mountStatus !== 'mounting'
+      );
+      if (collectionsToMount.length > 0) {
+        await Promise.all(
+          collectionsToMount.map((c) =>
+            dispatch(mountCollection({
+              collectionUid: c.uid,
+              collectionPathname: c.pathname,
+              brunoConfig: c.brunoConfig
+            }))
+          )
+        );
+      }
+
+      const collectionUids = workspaceCollections.map((c) => c.uid);
+      if (mode === 'requests') {
+        dispatch(expandCollectionsToRequests({ collectionUids }));
+      } else {
+        dispatch(expandCollectionsToFolders({ collectionUids }));
+      }
+    } catch (err) {
+      toast.error('An error occurred while expanding collections');
+    } finally {
+      isExpandingAllRef.current = false;
+    }
   };
 
   const handleSortCollections = () => {
@@ -317,8 +362,48 @@ const CollectionsSection = () => {
     }
   ];
 
+  const expandDropdownItems = [
+    {
+      id: 'expand-to-folders',
+      leftSection: IconFolder,
+      label: 'Expand to folders',
+      onClick: () => {
+        handleExpandAllCollections('folders');
+      }
+    },
+    {
+      id: 'expand-to-requests',
+      leftSection: IconFileText,
+      label: 'Expand to requests',
+      onClick: () => {
+        handleExpandAllCollections('requests');
+      }
+    }
+  ];
+
   const sectionActions = (
     <>
+      <ActionIcon
+        onClick={handleCollapseAllCollections}
+        label="Collapse all"
+        data-testid="sidebar-collapse-all"
+      >
+        <IconChevronsUp size={14} stroke={1.5} aria-hidden="true" />
+      </ActionIcon>
+
+      <MenuDropdown
+        data-testid="collections-header-expand-menu"
+        items={expandDropdownItems}
+        placement="bottom-end"
+      >
+        <ActionIcon
+          label="Expand all"
+          data-testid="sidebar-expand-all"
+        >
+          <IconChevronsDown size={14} stroke={1.5} aria-hidden="true" />
+        </ActionIcon>
+      </MenuDropdown>
+
       <ActionIcon
         onClick={handleToggleSearch}
         label="Search requests"

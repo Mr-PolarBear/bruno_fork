@@ -4,9 +4,6 @@ import {
   IconFiles,
   IconGitBranch,
   IconLock,
-  IconBook,
-  IconBrandGithub,
-  IconBrandDiscord,
   IconHome,
   IconDownload,
   IconFolder,
@@ -48,23 +45,6 @@ const VALUE_POINTS = [
 
   { icon: IconLock, title: 'Private by design',
     text: 'No sign-up, no login, no cloud. Your work isn\'t tied to an account, and your data never reaches us.' }
-];
-
-const HELP_LINKS = [
-  { id: 'docs',
-    icon: IconBook,
-    label: 'Documentation',
-    url: 'https://link.usebruno.com/docs' },
-
-  { id: 'discord',
-    icon: IconBrandDiscord,
-    label: 'Ask the community on Discord',
-    url: 'https://link.usebruno.com/discord' },
-
-  { id: 'github',
-    icon: IconBrandGithub,
-    label: 'Suggest a feature or report an issue',
-    url: 'https://github.com/usebruno/bruno/issues/new/choose' }
 ];
 
 const StartPage = ({ workspace }) => {
@@ -198,21 +178,6 @@ const StartPage = ({ workspace }) => {
                   </Dropdown>
                 );
               })}
-            </div>
-            <div>
-              <div className="section-title mb-2.5">Help</div>
-              {HELP_LINKS.map(({ id, icon: Icon, label, url }) => (
-                <button
-                  type="button"
-                  className="link flex items-center gap-2 py-[0.3125rem]"
-                  key={id}
-                  data-testid={`start-page-${id}`}
-                  onClick={() => window.ipcRenderer.openExternal(url)}
-                >
-                  <Icon size={16} strokeWidth={1.5} />
-                  {label}
-                </button>
-              ))}
             </div>
           </div>
 

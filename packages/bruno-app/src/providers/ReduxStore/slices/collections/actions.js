@@ -3436,11 +3436,27 @@ export const importCollection = (collection, collectionLocation, options = {}) =
 
       const result = await ipcRenderer.invoke('renderer:import-collection', collection, collectionLocation, {
         format: options.format || DEFAULT_COLLECTION_FORMAT,
-        rawOpenAPISpecs: options.rawOpenAPISpecs
+        rawOpenAPISpecs: options.rawOpenAPISpecs,
+        targetCollectionPath: options.targetCollectionPath
       });
       const importedPaths = result.success.items;
 
-      if (importedPaths.length > 0 && activeWorkspace && activeWorkspace.pathname && activeWorkspace.type !== 'default') {
+      if (options.targetCollectionPath) {
+        const targetCollection = state.collections.collections.find(
+          (c) => (options.targetCollectionUid && c.uid === options.targetCollectionUid)
+            || normalizePath(c.pathname) === normalizePath(options.targetCollectionPath)
+        );
+        if (targetCollection) {
+          if (targetCollection.mountStatus !== 'mounted' && targetCollection.mountStatus !== 'mounting') {
+            await dispatch(mountCollection({
+              collectionUid: targetCollection.uid,
+              collectionPathname: targetCollection.pathname,
+              brunoConfig: targetCollection.brunoConfig
+            }));
+          }
+          dispatch(expandCollection(targetCollection.uid));
+        }
+      } else if (importedPaths.length > 0 && activeWorkspace && activeWorkspace.pathname && activeWorkspace.type !== 'default') {
         for (const importedItem of importedPaths) {
           const workspaceCollection = {
             name: importedItem.name,

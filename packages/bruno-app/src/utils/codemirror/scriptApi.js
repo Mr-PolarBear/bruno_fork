@@ -1,12 +1,6 @@
 import { SCRIPT_TYPES } from '@usebruno/common';
 import scriptApiManifest from 'script-api-manifest';
-import { EXTERNAL_LINK_ICON_SVG_TEXT } from 'utils/codemirror/scopeIcons';
 import { createCopyButton } from 'utils/codemirror/copyButton';
-
-const SCRIPT_API_REFERENCE_URL = 'https://api-reference.usebruno.com/';
-
-const CALLABLE_GLOBAL_INTERFACES = { res: 'Response' };
-const FUNCTION_GLOBALS = ['test'];
 
 export const HINT_ROOTS = ['bru', 'req', 'res'];
 
@@ -147,43 +141,7 @@ const appendSignature = (parent, entry) => {
 };
 
 /**
- * The entry's TypeDoc page: its parent's interface, anchored by the lowercased member name, or else
- * its global's page.
- * @param {object} entry
- * @returns {string}
- */
-const getReferenceUrl = (entry) => {
-  const global = rootOf(entry.path);
-  const globalUrl = new URL(`${FUNCTION_GLOBALS.includes(global) ? 'functions' : 'variables'}/${global}.html`, SCRIPT_API_REFERENCE_URL).href;
-  const lastDot = entry.path.lastIndexOf('.');
-  if (lastDot === -1) return globalUrl;
-
-  const parentPath = entry.path.slice(0, lastDot);
-  const isCall = parentPath.endsWith('()');
-  const parent = scriptApiManifest.find((candidate) => candidate.path === (isCall ? parentPath.slice(0, -2) : parentPath));
-  const typeText = isCall ? parent?.returns?.type : parent?.signature.slice(parent.signature.indexOf(': ') + 2);
-  const owner = Object.hasOwn(CALLABLE_GLOBAL_INTERFACES, parentPath)
-    ? CALLABLE_GLOBAL_INTERFACES[parentPath]
-    : (typeText || '').replace(/ \| (null|undefined)/g, '');
-  if (!/^\w+$/.test(owner)) return globalUrl;
-
-  return new URL(`interfaces/${owner}.html#${entry.path.slice(lastDot + 1).toLowerCase()}`, SCRIPT_API_REFERENCE_URL).href;
-};
-
-const appendDocsLink = (parent, entry) => {
-  const link = document.createElement('a');
-  link.className = 'bruno-api-doc-link';
-  link.setAttribute('data-testid', 'api-doc-link');
-  link.href = getReferenceUrl(entry);
-  link.target = '_blank';
-  link.rel = 'noopener noreferrer';
-  link.innerHTML = EXTERNAL_LINK_ICON_SVG_TEXT;
-  link.appendChild(document.createTextNode('Docs'));
-  parent.appendChild(link);
-};
-
-/**
- * Renders an entry's docs: signature, summary, description, first example and a link to the docs.
+ * Renders an entry's docs: signature, summary, description and first example.
  * @param {object} entry
  * @returns {HTMLElement}
  */
@@ -209,8 +167,6 @@ export const renderApiDoc = (entry) => {
     example.appendChild(createCopyButton(() => entry.examples[0], { testId: 'api-doc-example-copy' }));
     container.appendChild(example);
   }
-
-  appendDocsLink(container, entry);
 
   return container;
 };

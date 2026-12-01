@@ -1440,26 +1440,51 @@ const registerRendererEventHandlers = (mainWindow, watcher) => {
   });
 
   ipcMain.handle('renderer:import-collection', async (_, collection, collectionLocation, options = {}) => {
-    const format = options.format || DEFAULT_COLLECTION_FORMAT;
+    const targetCollectionPath = options.targetCollectionPath ? path.resolve(options.targetCollectionPath) : null;
+    const isSubfolderImport = Boolean(targetCollectionPath);
+    if (isSubfolderImport && !fs.existsSync(targetCollectionPath)) {
+      throw new Error(`Target collection path does not exist: ${targetCollectionPath}`);
+    }
+    const format = isSubfolderImport
+      ? (fs.existsSync(path.join(targetCollectionPath, 'opencollection.yml')) ? 'yml' : 'bru')
+      : (options.format || DEFAULT_COLLECTION_FORMAT);
     const collections = Array.isArray(collection) ? collection : [collection];
     let completedImports = 0;
     let failedImports = 0;
     const successfulImports = [];
     const openedCollections = [];
+    const mergedEnvFingerprints = new Set();
+
+    const findUniqueEnvName = (baseName, envDirPath) => {
+      const normalizedBase = (baseName || 'Environment').trim() || 'Environment';
+      const existingLower = new Set(
+        fs.existsSync(envDirPath)
+          ? fs.readdirSync(envDirPath).map((f) => f.toLowerCase())
+          : []
+      );
+      let candidate = normalizedBase;
+      let counter = 1;
+      while (existingLower.has(sanitizeName(`${candidate}.${format}`).toLowerCase())) {
+        candidate = `${normalizedBase} - ${counter}`;
+        counter++;
+      }
+      return candidate;
+    };
 
     for (const coll of collections) {
       try {
         // Sending a "started" and "ended" event to renderer to start and stop the spinner.
         mainWindow.webContents.send('main:collection-import-started', coll.uid);
 
-        let collectionName = sanitizeName(coll.name);
-        let collectionPath = path.join(collectionLocation, collectionName);
+        const baseLocation = isSubfolderImport ? targetCollectionPath : collectionLocation;
+        let collectionName = sanitizeName(coll.name) || 'Imported';
+        let collectionPath = path.join(baseLocation, collectionName);
 
-        // Auto-rename if collection already exists
+        // Auto-rename if collection/folder already exists
         if (fs.existsSync(collectionPath)) {
-          const uniqueName = await findUniqueFolderName(coll.name, collectionLocation);
-          collectionName = sanitizeName(uniqueName);
-          collectionPath = path.join(collectionLocation, collectionName);
+          const uniqueName = await findUniqueFolderName(coll.name || 'Imported', baseLocation);
+          collectionName = sanitizeName(uniqueName) || 'Imported';
+          collectionPath = path.join(baseLocation, collectionName);
           coll.name = uniqueName;
         }
 
@@ -1486,7 +1511,7 @@ const registerRendererEventHandlers = (mainWindow, watcher) => {
               safeWriteFileSync(filePath, content);
             }
             if (item.type === 'folder') {
-              const sanitizedFolderName = sanitizeName(item?.filename || item?.name);
+              const sanitizedFolderName = sanitizeName(item?.filename || item?.name) || 'folder';
               const folderPath = path.join(currentPath, sanitizedFolderName);
               fs.mkdirSync(folderPath, { recursive: true });
 
@@ -1510,10 +1535,31 @@ const registerRendererEventHandlers = (mainWindow, watcher) => {
           }));
         };
 
-        const parseEnvironments = async (environments = [], collectionPath) => {
-          const envDirPath = path.join(collectionPath, 'environments');
+        const parseEnvironments = async (environments = [], destCollectionPath, mergeMode = false) => {
+          if (!Array.isArray(environments) || !environments.length) {
+            return;
+          }
+          const envDirPath = path.join(destCollectionPath, 'environments');
           if (!fs.existsSync(envDirPath)) {
-            fs.mkdirSync(envDirPath);
+            fs.mkdirSync(envDirPath, { recursive: true });
+          }
+
+          if (mergeMode) {
+            // Sequential in merge mode so unique-name checks see files written earlier in this batch
+            for (const env of environments) {
+              const fingerprint = `${String(env.name || '').trim().toLowerCase()}::${JSON.stringify(env.variables || [])}`;
+              if (mergedEnvFingerprints.has(fingerprint)) {
+                continue;
+              }
+              mergedEnvFingerprints.add(fingerprint);
+              const uniqueEnvName = findUniqueEnvName(env.name, envDirPath);
+              const envToWrite = { ...env, name: uniqueEnvName };
+              const content = await stringifyEnvironment(envToWrite, { format });
+              const sanitizedEnvFilename = sanitizeName(`${uniqueEnvName}.${format}`);
+              const filePath = path.join(envDirPath, sanitizedEnvFilename);
+              safeWriteFileSync(filePath, content);
+            }
+            return;
           }
 
           await Promise.all(environments.map(async (env) => {
@@ -1523,6 +1569,33 @@ const registerRendererEventHandlers = (mainWindow, watcher) => {
             safeWriteFileSync(filePath, content);
           }));
         };
+
+        if (isSubfolderImport) {
+          await createDirectory(collectionPath);
+
+          const folderRoot = {
+            ...(coll.root || {}),
+            meta: {
+              ...(coll.root?.meta || {}),
+              name: coll.name
+            }
+          };
+          const folderContent = await stringifyFolder(folderRoot, { format });
+          safeWriteFileSync(path.join(collectionPath, `folder.${format}`), folderContent);
+
+          await parseCollectionItems(coll.items, collectionPath);
+          await parseEnvironments(coll.environments, targetCollectionPath, true);
+
+          mainWindow.webContents.send('main:collection-import-ended', coll.uid);
+
+          successfulImports.push({
+            path: collectionPath,
+            name: coll.name,
+            targetCollectionPath
+          });
+          completedImports++;
+          continue;
+        }
 
         const getBrunoJsonConfig = (collection) => {
           let brunoConfig = collection.brunoConfig;

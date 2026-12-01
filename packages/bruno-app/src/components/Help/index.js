@@ -13,29 +13,35 @@ import StyledWrapper from './StyledWrapper';
 const GAP = 8;
 
 const getPortalPosition = (rect, placement, width) => {
+  const clampLeft = (left) => {
+    if (typeof window === 'undefined') return left;
+    const maxLeft = Math.max(GAP, window.innerWidth - width - GAP);
+    return Math.min(Math.max(GAP, left), maxLeft);
+  };
+
   switch (placement) {
     case 'top':
       return {
         top: rect.top - GAP,
-        left: rect.left + rect.width / 2 - width / 2,
+        left: clampLeft(rect.left + rect.width / 2 - width / 2),
         transform: 'translateY(-100%)'
       };
     case 'bottom':
       return {
         top: rect.bottom + GAP,
-        left: rect.left + rect.width / 2 - width / 2
+        left: clampLeft(rect.left + rect.width / 2 - width / 2)
       };
     case 'left':
       return {
         top: rect.top + rect.height / 2,
-        left: rect.left - GAP - width,
+        left: clampLeft(rect.left - GAP - width),
         transform: 'translateY(-50%)'
       };
     case 'right':
     default:
       return {
         top: rect.top + rect.height / 2,
-        left: rect.right + GAP,
+        left: clampLeft(rect.right + GAP),
         transform: 'translateY(-50%)'
       };
   }

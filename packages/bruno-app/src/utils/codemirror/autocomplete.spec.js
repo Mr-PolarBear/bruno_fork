@@ -1053,9 +1053,9 @@ describe('Bruno Autocomplete', () => {
         document.body.appendChild(list);
 
         signal(result, 'select', hint, row);
-        const link = document.querySelector('[data-testid="autocomplete-hint-details"] [data-testid="api-doc-link"]');
+        const signature = document.querySelector('[data-testid="autocomplete-hint-details"] [data-testid="api-doc-signature"]');
         const mousedown = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
-        link.dispatchEvent(mousedown);
+        signature.dispatchEvent(mousedown);
 
         expect(mousedown.defaultPrevented).toBe(true);
         signal(result, 'close');

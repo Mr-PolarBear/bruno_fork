@@ -92,7 +92,12 @@ export const findCollectionByItemUid = (collections, itemUid) => {
 };
 
 export const findItemByPathname = (items = [], pathname) => {
-  return find(items, (i) => i.pathname === pathname);
+  const toPathKey = (p) => {
+    const normalized = normalizePath(p);
+    return isWindowsOS() ? normalized.toLowerCase() : normalized;
+  };
+  const targetKey = toPathKey(pathname);
+  return find(items, (i) => toPathKey(i.pathname) === targetKey);
 };
 
 export const findItemInCollectionByPathname = (collection, pathname) => {
@@ -917,12 +922,18 @@ export const deleteItemInCollection = (itemUid, collection) => {
 };
 
 export const deleteItemInCollectionByPathname = (pathname, collection) => {
-  collection.items = filter(collection.items, (i) => i.pathname !== pathname);
+  const toPathKey = (p) => {
+    const normalized = normalizePath(p);
+    return isWindowsOS() ? normalized.toLowerCase() : normalized;
+  };
+  const targetKey = toPathKey(pathname);
+
+  collection.items = filter(collection.items, (i) => toPathKey(i.pathname) !== targetKey);
 
   let flattenedItems = flattenItems(collection.items);
   each(flattenedItems, (i) => {
     if (i.items && i.items.length) {
-      i.items = filter(i.items, (i) => i.pathname !== pathname);
+      i.items = filter(i.items, (child) => toPathKey(child.pathname) !== targetKey);
     }
   });
 };

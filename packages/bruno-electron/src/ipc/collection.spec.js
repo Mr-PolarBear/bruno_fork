@@ -62,7 +62,9 @@ jest.mock('@usebruno/filestore', () => ({
   parseRequest: jest.fn(() => ({})),
   stringifyRequest: jest.fn(() => 'mock-content-stringified'),
   stringifyRequestViaWorker: jest.fn(async () => 'mock-request-stringified'),
-  stringifyCollection: jest.fn(async () => 'mock-collection-stringified')
+  stringifyCollection: jest.fn(async () => 'mock-collection-stringified'),
+  stringifyFolder: jest.fn(async () => 'mock-folder-stringified'),
+  stringifyEnvironment: jest.fn(async (env) => `mock-env:${env.name}`)
 }));
 
 jest.mock('../app/recent-collections', () => ({
@@ -397,6 +399,48 @@ describe('IPC collection handlers', () => {
         }], 'yml');
 
         expect(requestFilesIn('pet')).toEqual(['Pet-{petId} (2).yml', 'pet-{petId} (1).yml', 'pet-{petId}.yml']);
+      });
+    });
+
+    describe('import into existing collection as subfolder', () => {
+      it('writes imported collections as subfolders in target format and merges environments once with auto-rename on collision', async () => {
+        const targetDir = path.join(collectionLocation, 'ExistingTarget');
+        fs.mkdirSync(path.join(targetDir, 'environments'), { recursive: true });
+        fs.writeFileSync(path.join(targetDir, 'bruno.json'), JSON.stringify({ name: 'ExistingTarget', version: '1', type: 'collection' }));
+        fs.writeFileSync(path.join(targetDir, 'environments', 'Dev.bru'), 'vars {\n  existing: 1\n}\n');
+
+        const sharedEnv = { name: 'Dev', variables: [{ name: 'baseUrl', value: 'http://localhost', enabled: true, secret: false }] };
+        const collA = {
+          uid: 'dump-a',
+          name: 'Orders API',
+          items: [{ uid: 'r1', type: 'http-request', name: 'List Orders', request: { method: 'GET', url: 'https://api.test/orders' } }],
+          environments: [sharedEnv]
+        };
+        const collB = {
+          uid: 'dump-b',
+          name: 'Users API',
+          items: [{ uid: 'r2', type: 'http-request', name: 'List Users', request: { method: 'GET', url: 'https://api.test/users' } }],
+          environments: [sharedEnv]
+        };
+
+        await importCollectionHandler({}, [collA, collB], targetDir, {
+          format: 'yml', // Should be overridden by target collection's bru format
+          targetCollectionPath: targetDir
+        });
+
+        expect(fs.existsSync(path.join(targetDir, 'Orders API', 'folder.bru'))).toBe(true);
+        expect(fs.existsSync(path.join(targetDir, 'Orders API', 'List Orders.bru'))).toBe(true);
+        expect(fs.existsSync(path.join(targetDir, 'Orders API', 'bruno.json'))).toBe(false);
+        expect(fs.existsSync(path.join(targetDir, 'Users API', 'folder.bru'))).toBe(true);
+        expect(fs.existsSync(path.join(targetDir, 'Users API', 'List Users.bru'))).toBe(true);
+
+        // Existing Dev.bru must not be overwritten; shared dump env written once as Dev - 1.bru
+        const envFiles = fs.readdirSync(path.join(targetDir, 'environments')).sort();
+        expect(envFiles).toEqual(['Dev - 1.bru', 'Dev.bru']);
+        expect(fs.readFileSync(path.join(targetDir, 'environments', 'Dev.bru'), 'utf8')).toContain('existing: 1');
+
+        // Does not emit main:collection-opened for subfolder imports
+        expect(mainWindow.webContents.send).not.toHaveBeenCalledWith('main:collection-opened', expect.anything(), expect.anything(), expect.anything());
       });
     });
   });
